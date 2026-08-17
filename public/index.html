@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="DSH" />
+  <title>DSH Web Push</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      background: #0d1117;
+      color: #e6edf3;
+      font: 16px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .card { max-width: 30rem; width: 100%; }
+    h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+    p.muted { color: #8b949e; margin: 0 0 1.5rem; font-size: .9rem; }
+    .state { padding: 1rem 1.25rem; border-radius: 12px; border: 1px solid #30363d; background: #161b22; }
+    .state + .state { margin-top: 1rem; }
+    button {
+      width: 100%;
+      padding: .85rem 1rem;
+      border: none;
+      border-radius: 10px;
+      background: #2f81f7;
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #1f6feb; }
+    button:disabled { background: #21262d; color: #6e7681; cursor: not-allowed; }
+    ol { margin: .5rem 0 0; padding-left: 1.25rem; }
+    ol li { margin: .35rem 0; }
+    .tag { display: inline-block; padding: .1rem .5rem; border-radius: 6px; background: #21262d; font-size: .75rem; color: #7d8590; margin-left: .5rem; }
+    code { background: #21262d; padding: .1rem .4rem; border-radius: 4px; font-size: .85em; }
+    .subs { margin-top: 1rem; font-size: .85rem; color: #7d8590; }
+    .ok { color: #3fb950; } .err { color: #f85149; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>DSH Web Push</h1>
+    <p class="muted">DeepSeek Harness 任务状态推送到本设备 · 一套 Web Push，iOS / Android / macOS / Windows 通用</p>
+
+    <div id="root"></div>
+    <div id="subs" class="subs" hidden></div>
+  </div>
+
+  <script>
+    // ── platform + capability detection ────────────────────────────────
+    const supportsWebPush = () => 'serviceWorker' in navigator && 'PushManager' in window
+    const isStandalonePWA = () =>
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches ||
+      // iOS Safari has no (display-mode: standalone) match; the navigator
+      // standalone flag is the only iOS PWA signal.
+      // Safari (non-PWA) sets window.navigator.standalone = false.
+      // eslint-disable-next-line no-undef
+      (navigator.standalone === true)
+    const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
+    // The same registration endpoint layout the server mounts under basePath.
+    const BASE = new URL('.', location.href).pathname.replace(/\/+$/, '')
+    const api = (p) => `${BASE}${p}`
+
+    // ── subscription flow ───────────────────────────────────────────────
+    async function getVapidKey() {
+      const res = await fetch(api('/api/vapid-public-key'))
+      if (!res.ok) throw new Error('VAPID 公钥暂不可用，请稍后重试')
+      const { publicKey } = await res.json()
+      if (!publicKey) throw new Error('VAPID 公钥为空')
+      return urlBase64ToUint8Array(publicKey)
+    }
+
+    // VAPID public key is base64url; convert to the Uint8Array the browser wants.
+    function urlBase64ToUint8Array(base64) {
+      const padded = base64.replace(/-/g, '+').replace(/_/g, '/')
+      const binary = atob(padded)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+      return bytes
+    }
+
+    async function subscribe() {
+      const reg = await navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: BASE + '/' })
+      await navigator.serviceWorker.ready
+      const key = await getVapidKey()
+      const subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: key,
+      })
+      const res = await fetch(api('/api/subscribe'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          subscription,
+          label: deviceLabel(),
+        }),
+      })
+      if (!res.ok) throw new Error('订阅注册失败')
+      const { id } = await res.json()
+      return id
+    }
+
+    function deviceLabel() {
+      const ua = navigator.userAgent
+      if (/iPhone/.test(ua)) return 'iPhone'
+      if (/iPad/.test(ua)) return 'iPad'
+      if (/Android/.test(ua)) return 'Android'
+      if (/Mac/.test(ua)) return 'Mac'
+      if (/Windows/.test(ua)) return 'Windows'
+      return 'Device'
+    }
+
+    // ── render the right branch per platform ───────────────────────────
+    function el(html) {
+      const root = document.getElementById('root')
+      root.innerHTML = html
+    }
+
+    function renderUnsupported() {
+      el(`
+        <div class="state">
+          <strong>当前浏览器不支持 Web Push</strong><span class="tag">unsupported</span>
+          <p style="margin:.5rem 0 0;color:#8b949e;font-size:.9rem">
+            请使用 Chrome / Edge / Safari（macOS）或已添加到主屏幕的 iOS Web App。
+          </p>
+        </div>`)
+    }
+
+    function renderAddToHomeScreenGuide() {
+      el(`
+        <div class="state">
+          <strong>需要先添加到主屏幕</strong><span class="tag">iOS · step 1/2</span>
+          <p style="margin:.5rem 0">iOS 上 Web Push 仅在 <b>Home Screen Web App</b> 内可用，普通 Safari 页面不能直接订阅。</p>
+          <ol>
+            <li>点击 Safari 底部的 <b>分享</b> 图标</li>
+            <li>选择 <b>添加到主屏幕</b>（Add to Home Screen）</li>
+            <li>从主屏幕图标打开本页面，再回来开启推送</li>
+          </ol>
+        </div>`)
+    }
+
+    function renderEnable() {
+      el(`
+        <div class="state">
+          <strong>开启推送通知</strong><span class="tag">${isStandalonePWA() ? 'PWA' : 'browser'}</span>
+          <p style="margin:.5rem 0">订阅后将接收任务完成、失败、等待确认的通知。</p>
+          <button id="enable">开启推送</button>
+        </div>`)
+      document.getElementById('enable').addEventListener('click', async (e) => {
+        const btn = e.currentTarget
+        btn.disabled = true
+        btn.textContent = '订阅中…'
+        try {
+          const id = await subscribe()
+          el(`
+            <div class="state">
+              <strong class="ok">已开启 ✓</strong><span class="tag">${deviceLabel()}</span>
+              <p style="margin:.5rem 0 0;font-size:.9rem;color:#8b949e">
+                设备已注册。<br/>id: <code>${id}</code>
+              </p>
+            </div>`)
+          await refreshSubs()
+        } catch (err) {
+          el(`
+            <div class="state">
+              <strong class="err">开启失败</strong>
+              <p style="margin:.5rem 0 0;font-size:.9rem;color:#f85149">${err.message}</p>
+            </div>`)
+        }
+      })
+    }
+
+    async function refreshSubs() {
+      // The server has no list endpoint in V1; show a friendly hint instead.
+      const subs = document.getElementById('subs')
+      subs.hidden = false
+      subs.textContent = '已注册设备 · 关闭通知请用系统设置或下方退订（V1 暂无设备列表接口）。'
+    }
+
+    // ── entrypoint: the exact branching you specified ───────────────────
+    async function main() {
+      if (!supportsWebPush()) {
+        renderUnsupported()
+      } else if (isIOS() && !isStandalonePWA()) {
+        renderAddToHomeScreenGuide()
+      } else {
+        renderEnable()
+      }
+      // SW registration is harmless even before subscribe; register eagerly
+      // so the scope is set up before the user taps "enable".
+      if (supportsWebPush()) {
+        try {
+          await navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: BASE + '/' })
+        } catch { /* SW registration errors surface at subscribe time */ }
+      }
+    }
+
+    main()
+  </script>
+</body>
+</html>

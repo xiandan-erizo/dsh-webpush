@@ -1,0 +1,49 @@
+# dsh-webpush composition example.
+#
+# Mounts the Web Push bridge beside a standard dsh web bundle (webserver +
+# agent spine). One composition serves iOS, Android, macOS, and Windows —
+# the plugin never branches on platform; only the browser's subscribe flow
+# differs (iOS must subscribe from a Home Screen Web App, see README).
+#
+# Load with the dsh CLI:
+#   pnpm dsh --profile web "your task"
+# then open http://127.0.0.1:3080/webpush/ to subscribe a device.
+
+# The HTTP carrier the plugin registers its routes on. Provided by the
+# composing application's web bundle; the plugin injects `webServer`.
+- id: webserver
+  name: '@deepseek-ai/dsh-host-webserver'
+  config:
+    host: '127.0.0.1'
+    port: 3080
+
+# The agent registry that emits `agent/status` / `agent/error`. Provided by
+# the agent spine; the plugin injects `agents`. (A real composition mounts the
+# full spine: llm, session, agent-loop, tools, fs, etc. — omitted here for
+# brevity; copy them from the dsh base bundle.)
+
+# The optional approval capability. Without it, the `approval/request`
+# listener simply never fires; with it, "waiting-for-user" pushes are sent
+# whenever a tool asks the user to decide. The plugin's peerDependency is
+# optional, matching this composition choice.
+- id: approval
+  name: '@deepseek-ai/dsh-user-approval'
+  config:
+    policy: ask
+
+# The Web Push bridge itself. VAPID keys are generated on first run into
+# vapidKeyPath and persisted; never commit that file. Subscriptions persist to
+# subscriptionPath. Both default to .data/ under the launch cwd.
+- id: webpush
+  name: '@deepseek-ai/dsh-webpush'
+  config:
+    vapidSubject: mailto:you@example.com
+    vapidKeyPath: .data/vapid.json
+    subscriptionPath: .data/webpush-subscriptions.json
+    basePath: /webpush
+    reasons:
+      - completed
+      - failed
+      - waiting-for-user
+    ttlSeconds: 86400
+    urgency: high

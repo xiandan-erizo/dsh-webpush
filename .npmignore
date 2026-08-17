@@ -1,0 +1,11 @@
+# Tests, sources, and tooling stay out of the published tarball; the package
+# ships the built ESM bundle, declarations, the static PWA, and docs.
+tests/
+src/
+.github/
+examples/
+tsconfig.json
+tsdown.config.ts
+vitest.config.ts
+.gitignore
+*.tsbuildinfo

@@ -1,0 +1,20 @@
+# dependencies & build output
+node_modules/
+lib/
+*.tsbuildinfo
+
+# local runtime data — subscriptions & VAPID keys live in the composition's
+# data dir, never committed.
+*.subscriptions.json
+*.vapid.json
+.data/
+
+# env
+.env
+.env.*
+
+# editor / os
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
