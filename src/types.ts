@@ -78,6 +78,8 @@ export interface WebPushConfig {
   subscriptionPath: string
   /** URL path the PWA + registration API mount under on the webserver. */
   basePath: string
+  /** Main DSH path opened when a user taps a delivered system notification. */
+  appPath: string
   /**
    * Which lifecycle events fire a push. Default surfaces all three so a freshly
    * composed deployment needs no tuning to be useful.

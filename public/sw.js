@@ -58,16 +58,17 @@ self.addEventListener('push', (event) => {
 // the notification. iOS Home Screen Web Apps open in the same standalone app.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const target = (event.notification.data && event.notification.data.url) || './'
+  const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin)
   event.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     for (const client of all) {
-      if (client.url.includes(target) && 'focus' in client) {
+      const current = new URL(client.url)
+      if (current.origin === target.origin && current.pathname === target.pathname && 'focus' in client) {
         return client.focus()
       }
     }
     if (self.clients.openWindow) {
-      return self.clients.openWindow(target)
+      return self.clients.openWindow(target.href)
     }
   })())
 })

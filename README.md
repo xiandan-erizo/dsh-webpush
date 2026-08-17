@@ -36,7 +36,7 @@ PushSubscription  (endpoint + p256dh + auth)
 await sendNotification(subscription, JSON.stringify({
   title: 'DSH 任务完成',
   body: '会话已执行完毕',
-  url: `/webpush/session/${agent.id}`,
+  url: `/`, // return to the DSH conversation page
 }), { TTL, urgency })
 ```
 
@@ -96,12 +96,13 @@ peerDependencies：`@deepseek-ai/cordis`、`@deepseek-ai/dsh-agent`、`@deepseek
     vapidKeyPath: .data/vapid.json
     subscriptionPath: .data/webpush-subscriptions.json
     basePath: /webpush
+    appPath: /
     reasons: [completed, failed, waiting-for-user]
     ttlSeconds: 86400
     urgency: high
 ```
 
-加载后访问 `http://127.0.0.1:3080/webpush/` 订阅设备。
+加载后，插件会向主 DSH 对话页注入一次性“开启任务通知”弹窗；用户不需要离开对话页。通知点击后回到 `appPath`（默认 `/`）的 DSH 页面。`/webpush/` 仍可作为独立订阅页使用。
 
 ### HTTP 路由
 
@@ -132,6 +133,7 @@ peerDependencies：`@deepseek-ai/cordis`、`@deepseek-ai/dsh-agent`、`@deepseek
 | `vapidKeyPath` | `.data/vapid.json` | VAPID 密钥对文件；不存在则生成并持久化（`0600`） |
 | `subscriptionPath` | `.data/webpush-subscriptions.json` | 订阅持久化文件 |
 | `basePath` | `/webpush` | PWA + API 的挂载路径前缀 |
+| `appPath` | `/` | 点击系统通知后回到的 DSH 页面路径 |
 | `reasons` | `[completed, failed, waiting-for-user]` | 哪些事件触发推送 |
 | `ttlSeconds` | `86400` | Web Push TTL（秒） |
 | `urgency` | `high` | 紧急度提示：`very-low` / `low` / `normal` / `high` |

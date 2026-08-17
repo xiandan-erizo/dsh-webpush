@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { SubscriptionStore } from '../src/storage.ts'
 import { loadOrGenerateVapidKeys } from '../src/vapid.ts'
 import { Config, name, inject, apply } from '../src/index.ts'
+import { injectOnboarding } from '../src/onboarding.ts'
 import type { WebPushConfig } from '../src/types.ts'
 
 /**
@@ -92,6 +93,7 @@ describe('Config schema', () => {
   it('applies all defaults when config is empty', () => {
     const config = Config({}) as unknown as WebPushConfig
     expect(config.basePath).toBe('/webpush')
+    expect(config.appPath).toBe('/')
     expect(config.reasons).toEqual(['completed', 'failed', 'waiting-for-user'])
     expect(config.ttlSeconds).toBe(86400)
     expect(config.urgency).toBe('high')
@@ -101,10 +103,12 @@ describe('Config schema', () => {
   it('honors explicit overrides', () => {
     const config = Config({
       basePath: '/dsh/push',
+      appPath: '/chat',
       urgency: 'low',
       reasons: ['completed'],
     }) as unknown as WebPushConfig
     expect(config.basePath).toBe('/dsh/push')
+    expect(config.appPath).toBe('/chat')
     expect(config.urgency).toBe('low')
     expect(config.reasons).toEqual(['completed'])
   })
@@ -119,6 +123,7 @@ describe('apply() effect registration', () => {
   function mockCtx() {
     const listeners = new Map<string, ((...args: unknown[]) => unknown)>()
     const routes: { kind: string; path: string }[] = []
+    const taps: ((html: string) => string)[] = []
     const effectDisposers: (() => void)[] = []
     const ctx = {
       effect: vi.fn((fn: () => () => void) => {
@@ -135,10 +140,14 @@ describe('apply() effect registration', () => {
           routes.push(route)
           return () => { /* disposer */ }
         }),
+        tapIndex: vi.fn((transform: (html: string) => string) => {
+          taps.push(transform)
+          return () => { /* disposer */ }
+        }),
       },
       logger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
     }
-    return { ctx, listeners, routes, effectDisposers }
+    return { ctx, listeners, routes, taps, effectDisposers }
   }
 
   function config(over: Partial<WebPushConfig> = {}): WebPushConfig {
@@ -158,6 +167,16 @@ describe('apply() effect registration', () => {
     apply(ctx, config({ basePath: '/p' }))
     const paths = routes.map((r) => r.path).sort()
     expect(paths).toEqual(['/p', '/p/api/subscribe', '/p/api/unsubscribe', '/p/api/vapid-public-key'])
+  })
+
+  it('injects the in-app onboarding prompt into the DSH index page', () => {
+    const { ctx, taps } = mockCtx()
+    apply(ctx, config({ basePath: '/push', appPath: '/chat' }))
+    expect(taps).toHaveLength(1)
+    const html = taps[0]!('<html><body><div id="root"></div></body></html>')
+    expect(html).toContain('dsh-webpush-onboarding')
+    expect(html).toContain('"basePath":"/push"')
+    expect(html).toContain('"appPath":"/chat"')
   })
 
   it('only fires completed on a running → idle transition', async () => {
@@ -182,5 +201,13 @@ describe('apply() effect registration', () => {
     // call with a next stub.
     const waiter = listeners.get('approval/request')!
     expect(waiter({ agent: {}, toolName: 'x' }, () => Promise.resolve('unavailable' as never))).toBeTruthy()
+  })
+})
+
+describe('onboarding injection', () => {
+  it('adds one script before the closing body and does not duplicate it', () => {
+    const first = injectOnboarding('<body>app</body>', { basePath: '/push', appPath: '/' })
+    expect(first).toContain('app<script id="dsh-webpush-onboarding">')
+    expect(injectOnboarding(first, { basePath: '/push', appPath: '/' })).toBe(first)
   })
 })

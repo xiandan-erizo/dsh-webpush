@@ -31,6 +31,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import { SubscriptionStore } from './storage.ts'
 import { loadOrGenerateVapidKeys, type VapidKeyPair } from './vapid.ts'
 import { sendNotification, setVapidDetails } from './webpush-send.ts'
+import { injectOnboarding } from './onboarding.ts'
 import type { NotificationReason, WebPushConfig, WebPushPayload, WebPushSubscription } from './types.ts'
 
 export type { Branded, NotificationReason, StoredSubscription, SubscriptionId, WebPushConfig, WebPushPayload, WebPushSubscription } from './types.ts'
@@ -56,6 +57,7 @@ export const Config: z<WebPushConfig> = z.object({
   vapidKeyPath: z.string().default('.data/vapid.json'),
   subscriptionPath: z.string().default('.data/webpush-subscriptions.json'),
   basePath: z.string().default('/webpush'),
+  appPath: z.string().default('/'),
   reasons: z.array(z.union(['completed', 'failed', 'waiting-for-user'] as const)).default([...DEFAULT_REASONS]),
   ttlSeconds: z.natural().default(86400),
   urgency: z.union(['very-low', 'low', 'normal', 'high'] as const).default('high'),
@@ -96,6 +98,7 @@ export function apply(ctx: Context, config: WebPushConfig): void {
 
   ctx.effect(() => {
     const stopRoutes = registerRoutes(ctx, config, store, ensureVapid)
+    const stopOnboarding = ctx.webServer.tapIndex((html) => injectOnboarding(html, config))
     const stopCompleted = ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'running') {
         running.add(agent)
@@ -109,7 +112,7 @@ export function apply(ctx: Context, config: WebPushConfig): void {
         payload: {
           title: 'DSH 任务完成',
           body: '会话已执行完毕',
-          url: routeFor(config, agent),
+          url: routeFor(config),
           reason: 'completed',
           tag: `completed:${agent.id}`,
         },
@@ -122,7 +125,7 @@ export function apply(ctx: Context, config: WebPushConfig): void {
         payload: {
           title: 'DSH 任务失败',
           body: messageOf(error),
-          url: routeFor(config, agent),
+          url: routeFor(config),
           reason: 'failed',
           tag: `failed:${agent.id}`,
         },
@@ -139,7 +142,7 @@ export function apply(ctx: Context, config: WebPushConfig): void {
         payload: {
           title: 'DSH 等待确认',
           body: req.reason ?? `需要授权:${req.toolName}`,
-          url: routeFor(config, req.agent),
+          url: routeFor(config),
           reason: 'waiting-for-user',
           tag: `approval:${req.agent.id}`,
         },
@@ -148,6 +151,7 @@ export function apply(ctx: Context, config: WebPushConfig): void {
     })
     return () => {
       stopRoutes()
+      stopOnboarding()
       stopCompleted()
       stopFailed()
       stopWaiting()
@@ -156,13 +160,11 @@ export function apply(ctx: Context, config: WebPushConfig): void {
 }
 
 /**
- * Resolve the deep-link URL for an agent. Uses the webserver's own base host
- * so taps open the composing app, not a bare path. Kept a pure function of
- * `config` + `agent`; the agent's id is the stable session identity.
+ * Return to the DSH app rather than the isolated subscription page. Session
+ * restoration remains owned by DSH's own client state and persistence.
  */
-function routeFor(config: WebPushConfig, agent: Agent): string {
-  const base = `${config.basePath}/session`
-  return `${base}/${agent.id}`
+function routeFor(config: WebPushConfig): string {
+  return config.appPath.startsWith('/') ? config.appPath : `/${config.appPath}`
 }
 
 /** Reduce an unknown error to a single-line human sentence. */

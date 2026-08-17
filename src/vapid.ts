@@ -8,7 +8,9 @@
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { generateVAPIDKeys } from 'web-push'
+// `web-push` is CommonJS. Import its namespace through the default binding so
+// Node's native ESM loader can resolve it when DSH loads this plugin.
+import webpush from 'web-push'
 
 /** The persisted key pair, as `web-push` expects (base64url strings). */
 export interface VapidKeyPair {
@@ -28,7 +30,7 @@ export async function loadOrGenerateVapidKeys(keyPath: string): Promise<VapidKey
   } catch (error: unknown) {
     if (!isNotFound(error)) throw error
     // First run: generate, persist with restrictive perms, return.
-    const pair = generateVAPIDKeys() as VapidKeyPair
+    const pair = webpush.generateVAPIDKeys() as VapidKeyPair
     await mkdir(dirname(keyPath), { recursive: true })
     await writeFile(keyPath, JSON.stringify(pair, undefined, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
     return pair
